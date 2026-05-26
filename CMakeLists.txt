@@ -16,20 +16,25 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 
-# --- core: shared utilities, zero project dependencies -----------------------
-add_library(ur-core STATIC
+# --- ur-core: the shared contract (book id + progress schema + types) --------
+# Lives in a sibling directory and is shared with ur-ebooks and ur-library.
+# Qt6::Core only, no GUI. See ../ur-core.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../ur-core ${CMAKE_BINARY_DIR}/ur-core)
+
+# --- util: reader-internal helpers, zero project dependencies ----------------
+add_library(ur-util STATIC
     src/core/natural_sort.cpp
     src/core/stratified_sample.cpp
 )
-target_include_directories(ur-core PUBLIC src)
-target_link_libraries(ur-core PUBLIC Qt6::Core)
+target_include_directories(ur-util PUBLIC src)
+target_link_libraries(ur-util PUBLIC Qt6::Core)
 
 # --- archive: libarchive wrapper, no GUI -------------------------------------
 add_library(ur-archive STATIC
     src/archive/comic_archive.cpp
 )
 target_link_libraries(ur-archive
-    PUBLIC  ur-core
+    PUBLIC  ur-util ur-core
     PRIVATE PkgConfig::LIBARCHIVE
 )
 
@@ -50,12 +55,13 @@ add_library(ur-decode STATIC
 )
 target_link_libraries(ur-decode PUBLIC ur-model Qt6::Gui)
 
-# --- session: book identity, progress file, global config (no GUI widgets) ---
+# --- session: global config (no GUI widgets) ---------------------------------
+# Book identity and the progress-file schema now live in the shared ur-core;
+# ur-session links it PUBLIC so consumers (ur-app, tests) still see both.
 add_library(ur-session STATIC
-    src/session/book_identity.cpp
     src/session/app_config.cpp
-    src/session/progress_file.cpp
 )
+target_include_directories(ur-session PUBLIC src)
 target_link_libraries(ur-session PUBLIC ur-core Qt6::Gui)
 
 # --- view: QGraphicsView reading widgets (paged + scroll) --------------------
