@@ -54,6 +54,14 @@ ur-reader <archive> [--page N] [--mode paged|scroll]
 When an option is omitted, the reader falls back through: CLI argument →
 saved progress → auto-detection → configured default.
 
+Two non-interactive subcommands let a catalog app (e.g. ur-library) index a
+collection without opening a window:
+
+```sh
+ur-reader --probe <archive>                          # metadata JSON to stdout
+ur-reader --cover <archive> --out cover.png [--max 512]  # downscaled cover
+```
+
 ### Controls
 
 | Input | Action |

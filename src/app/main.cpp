@@ -17,6 +17,7 @@
 #include <QBuffer>
 #include <QDateTime>
 #include <QDebug>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <algorithm>
 #include <optional>
@@ -24,6 +25,7 @@
 #include "app/cli_options.h"
 #include "app/main_window.h"
 #include "app/mode_resolver.h"
+#include "app/probe.h"
 #include "archive/comic_archive.h"
 #include "core/stratified_sample.h"
 #include "model/book.h"
@@ -61,6 +63,23 @@ void probePageSizes(ur::ComicArchive* archive, ur::Book* book, int sampleCount)
 
 int main(int argc, char** argv)
 {
+    // Non-interactive subcommands for a launching library. Detected from raw
+    // argv before any application object exists, so each gets the lightest one:
+    // --probe needs no GUI; --cover needs Qt's image plugins (QGuiApplication);
+    // the normal launch below needs Widgets (QApplication).
+    switch (ur::detectSubCommand(argc, argv)) {
+    case ur::SubCommand::Probe: {
+        QCoreApplication app(argc, argv);
+        return ur::runProbe(app.arguments());
+    }
+    case ur::SubCommand::Cover: {
+        QGuiApplication app(argc, argv);
+        return ur::runCover(app.arguments());
+    }
+    case ur::SubCommand::None:
+        break;
+    }
+
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("ur-reader"));
     app.setOrganizationName(QStringLiteral("ur-reader"));

@@ -214,6 +214,33 @@ ur-reader <archive-path> [--page N] [--mode paged|scroll]
 - `--session-id` — optional correlation id the library can pass to match a
   launch with its progress file.
 
+### Catalog probe (Library → Reader)
+
+Two non-interactive subcommands let a library build its catalog without opening
+a window, and without itself understanding any archive format. Both run
+windowless and exit; diagnostics go to stderr, so stdout / the output file is
+clean. Exit codes match the launch path: `0` ok, `1` archive unreadable / no
+pages, `2` bad arguments.
+
+```
+ur-reader --probe <archive-path>
+ur-reader --cover <archive-path> --out <png> [--max 512]
+```
+
+- `--probe` prints one JSON object to stdout:
+  `{ "id", "title", "page_count", "kind": "comic", "series", "volume" }`.
+  `id` is the same `p1:` partial hash used for the progress file; `series` /
+  `volume` are a best-effort parse of the filename (explicit `v01` / `vol 3` /
+  `#4` / trailing number), `null` when ambiguous — a hint the library may
+  override, never authoritative metadata.
+- `--cover` writes a downscaled PNG of the first page (longest edge `--max`,
+  default 512; never upscaled) to `--out`.
+
+`--probe` needs no GUI (`QCoreApplication`); `--cover` uses Qt's image plugins
+(`QGuiApplication`). The subcommand is detected from argv before the
+application object is constructed, so the normal Widgets launch path is
+untouched.
+
 ### Progress file (Reader → Library)
 
 - One file per book, in `QStandardPaths::AppDataLocation`
@@ -313,8 +340,9 @@ toolkit, shared zoom/pan and 2-zone click logic (no QML).
 
 ```
 src/
-  core/      types.h natural_sort.h          shared enums + utilities, no deps
-             stratified_sample.h
+  core/      natural_sort.h                  reader-internal utilities, no deps
+             stratified_sample.h             (built as ur-util; shared enums
+                                             moved to ../ur-core/core/types.h)
   archive/   comic_archive.h                 libarchive wrapper, no GUI
   model/     page.h book.h comic_info.h      page list, detection, ComicInfo
                                              parsing — no GUI
@@ -323,14 +351,18 @@ src/
              thumbnail_service.h             secondary low-res decode path
   view/      reader_view.h                   QGraphicsView base
              paged_view.h scroll_view.h      the two reading widgets
-  session/   book_identity.h progress_file.h partial-hash id, progress JSON,
-             app_config.h                    global config
+  session/   app_config.h                    global config (book id + progress
+                                             schema now live in ../ur-core)
   app/       cli_options.h mode_resolver.h   arg parsing, mode precedence,
              chrome_controller.h             chrome visibility policy,
              hover_scrubber.h                hover-aware slider widget,
              scrubber_preview.h              floating thumbnail popup,
+             probe.h                         --probe/--cover subcommands,
              main_window.h main.cpp          top-level window + entry point
-CMakeLists.txt                               Qt6 Widgets + libarchive
+../ur-core/ core/types.h                     shared contract (own repo):
+             session/book_identity.h          partial-hash book id +
+             session/progress_file.h          progress JSON schema
+CMakeLists.txt                               Qt6 Widgets + libarchive + ur-core
 ```
 
 Dependency direction is one-way: `core` ← `archive` ← `model` ← `decode` ←

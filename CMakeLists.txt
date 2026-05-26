@@ -79,6 +79,7 @@ add_library(ur-app STATIC
     src/app/chrome_controller.cpp
     src/app/hover_scrubber.cpp
     src/app/scrubber_preview.cpp
+    src/app/probe.cpp
     src/app/main_window.cpp
 )
 target_link_libraries(ur-app PUBLIC ur-view ur-session)
@@ -108,3 +109,9 @@ target_link_libraries(view_smoketest PRIVATE ur-view)
 
 add_executable(app_smoketest tests/app_smoketest.cpp)
 target_link_libraries(app_smoketest PRIVATE ur-app)
+
+# Drives the real ur-reader binary via QProcess, so it just needs Qt Gui and
+# the executable built first.
+add_executable(probe_smoketest tests/probe_smoketest.cpp)
+target_link_libraries(probe_smoketest PRIVATE Qt6::Gui)
+add_dependencies(probe_smoketest ur-reader)
