@@ -81,8 +81,11 @@ int main(int argc, char** argv)
     }
 
     QApplication app(argc, argv);
+    // App name only (no organization): keeps data paths flat —
+    // ~/.local/share/ur-reader/progress — matching DESIGN.md and the dir the
+    // library's handler registry reads. Setting an org would nest it under
+    // <org>/<app> and the library would miss the progress files.
     app.setApplicationName(QStringLiteral("ur-reader"));
-    app.setOrganizationName(QStringLiteral("ur-reader"));
 
     QString error;
     const auto cli = ur::CliOptions::parse(app.arguments(), &error);
