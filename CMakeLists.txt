@@ -88,6 +88,8 @@ target_link_libraries(ur-app PUBLIC ur-view ur-session)
 add_executable(ur-reader src/app/main.cpp)
 target_link_libraries(ur-reader PRIVATE ur-app)
 
+install(TARGETS ur-reader RUNTIME DESTINATION bin)
+
 # --- smoke tests -------------------------------------------------------------
 add_executable(archive_smoketest tests/archive_smoketest.cpp)
 target_link_libraries(archive_smoketest PRIVATE ur-archive)
