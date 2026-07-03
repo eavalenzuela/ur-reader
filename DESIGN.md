@@ -139,6 +139,10 @@ force-pair); overrides persist in the progress file.
   - `G` = go to page.
   - `F` = toggle fullscreen. `Esc` = exit fullscreen.
   - `D` = toggle double-page. `M` = toggle reading mode.
+  - `R` = toggle reading direction. `Z` = cycle fit mode.
+  - `O` = cycle the current page's spread override (auto → pair → single).
+  - `+` / `-` / `0` = zoom in / out / reset (paged mode; Ctrl+wheel zooms
+    around the cursor, and left-drag pans while zoomed in).
 - **Scrubber**: a page slider in the chrome; runs right-to-left in RTL so
   dragging matches page flow. A thumbnail preview pops above the cursor on
   hover and during drag, fed by an independent `ThumbnailService` (small LRU
@@ -232,7 +236,10 @@ ur-reader --cover <archive-path> --out <png> [--max 512]
   `id` is the same `p1:` partial hash used for the progress file; `series` /
   `volume` are a best-effort parse of the filename (explicit `v01` / `vol 3` /
   `#4` / trailing number), `null` when ambiguous — a hint the library may
-  override, never authoritative metadata.
+  override, never authoritative metadata. When the archive carries a
+  `ComicInfo.xml`, its `<Title>` / `<Series>` / `<Volume>` (or integral
+  `<Number>`) take precedence over the filename heuristics — explicit
+  metadata beats guessing, but both remain hints.
 - `--cover` writes a downscaled PNG of the first page (longest edge `--max`,
   default 512; never upscaled) to `--out`.
 
@@ -399,6 +406,10 @@ or saved progress**:
 
 `Type` (`FrontCover`, `Story`, `Advertisement`, ...) is captured in
 `ComicInfoHints::pages` but currently has no behavior wired to it.
+
+Book metadata — `<Title>`, `<Series>`, `<Volume>`, and `<Number>` (when it
+parses as an integer) — is also captured and consumed by the `--probe`
+subcommand, where it takes precedence over the filename heuristics.
 
 ## Resolved decisions
 

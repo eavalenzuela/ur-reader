@@ -25,6 +25,7 @@ signals:
     void hoverLeft();
 
 protected:
+    void mousePressEvent(QMouseEvent*) override;   // click jumps to that page
     void mouseMoveEvent(QMouseEvent*) override;
     void enterEvent(QEnterEvent*) override;
     void leaveEvent(QEvent*) override;

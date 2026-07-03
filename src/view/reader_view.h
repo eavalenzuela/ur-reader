@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QGraphicsView>
+#include <QImage>
 #include <QPoint>
 #include "core/types.h"
 
@@ -26,6 +27,9 @@ public:
     virtual void setDirection(ReadingDirection dir);
     virtual void setFitMode(FitMode fit);
 
+    // Prefetch window fed to DecodeService::setFocus — from AppConfig.
+    void setPrefetch(int aheadCount, int behindCount);
+
 signals:
     void pageChanged(int pageIndex);
     void reachedEnd();         // "next" issued past the last page
@@ -36,8 +40,14 @@ protected:
     // next), honouring direction. Shared by both subclasses — strict 2-zone.
     int clickStep(const QPoint& pos) const;
 
+    // A stand-in page rendered when a decode fails, so a corrupt page shows
+    // an explanation instead of a silent blank.
+    static QImage errorPlaceholder(int pageIndex, const QString& error);
+
     ReadingDirection m_direction = ReadingDirection::RightToLeft;
     FitMode          m_fit = FitMode::Smart;
+    int              m_prefetchAhead  = 4;
+    int              m_prefetchBehind = 2;
 };
 
 } // namespace ur

@@ -97,6 +97,30 @@ int main(int argc, char** argv)
               nearColour(c, 40, 60, 120));
     }
 
+    // --- view-option toggles ------------------------------------------------
+    // Exercise the toggles end-to-end (paged mode) and confirm the window
+    // still renders the cover afterwards — regressions here usually crash or
+    // blank the view rather than subtly recolour it.
+    window.setMode(ur::ReadingMode::Paged);
+    pump(300);
+    window.toggleDoublePage();      // on
+    pump(300);
+    window.toggleDoublePage();      // back off
+    window.toggleDirection();       // LTR
+    window.toggleDirection();       // back to RTL
+    window.cycleFitMode();          // smart -> whole
+    window.setFitMode(ur::FitMode::Smart);
+    window.cycleSpreadOverride();   // page 0: auto -> pair
+    window.cycleSpreadOverride();   //         pair -> single
+    window.cycleSpreadOverride();   //         single -> auto
+    pump(600);
+    {
+        const QImage img = window.grab().toImage();
+        const QRgb c = img.pixel(img.width() / 2, img.height() * 2 / 3);
+        check("view toggles round-trip keeps page 0 cover (blue)",
+              nearColour(c, 40, 60, 120));
+    }
+
     // --- HoverScrubber pageAtX ----------------------------------------------
     // Set up a 5-page slider 400 px wide; verify the endpoints and a couple
     // of midpoints, and confirm RTL inversion flips the mapping.

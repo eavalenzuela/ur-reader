@@ -27,6 +27,7 @@ public:
     int  currentPage() const override;          // top-most visible page
 
     void setSnap(bool on);                        // free-scroll default
+    void setPageGap(int gap);                     // px between stacked pages
 
 protected:
     void mousePressEvent(QMouseEvent*) override; // left/right = page up/down
@@ -36,10 +37,13 @@ protected:
 
 private slots:
     void onPageReady(int pageIndex, const QImage& image);
+    void onPageFailed(int pageIndex, const QString& error);
 
 private:
     void  rebuildLayout();           // recompute item scales and y-positions
+    void  reflowKeepingAnchor();     // rebuildLayout without moving the reader
     void  refreshVisibleWindow();    // prefetch around the viewport
+    void  stepViewport(int dir);     // shared forward/back ~90% viewport jump
     void  settleSnap();              // align to nearest page top when idle
     qreal displayWidth() const;
 
@@ -49,6 +53,7 @@ private:
     QGraphicsScene                m_scene;
     QVector<QGraphicsPixmapItem*> m_items;   // one per page
     QVector<qreal>                m_top;     // scene-y of each page's top
+    qreal                         m_pageGap = 8.0;
     bool                          m_snap = false;
     QTimer                        m_snapTimer;
     bool                          m_suppressSnap = false;   // re-entry guard

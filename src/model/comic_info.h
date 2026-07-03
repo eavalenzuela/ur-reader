@@ -34,6 +34,13 @@ struct ComicInfoHints {
     MangaHint                 manga = MangaHint::Unknown;
     QHash<int, ComicInfoPage> pages;     // sparse, keyed by <Page Image="N">
 
+    // Book metadata, empty / nullopt when absent. Real metadata that a
+    // library can prefer over filename heuristics (see --probe).
+    QString            title;    // <Title>
+    QString            series;   // <Series>
+    std::optional<int> volume;   // <Volume>
+    std::optional<int> number;   // <Number>, when it parses as an integer
+
     static ComicInfoHints parse(const QByteArray& xml);
 
     // Reading direction implied by the <Manga> value, if confident.
@@ -41,7 +48,9 @@ struct ComicInfoHints {
 
     bool empty() const
     {
-        return manga == MangaHint::Unknown && pages.isEmpty();
+        return manga == MangaHint::Unknown && pages.isEmpty()
+            && title.isEmpty() && series.isEmpty()
+            && !volume && !number;
     }
 };
 

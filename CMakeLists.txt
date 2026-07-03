@@ -91,6 +91,11 @@ target_link_libraries(ur-reader PRIVATE ur-app)
 install(TARGETS ur-reader RUNTIME DESTINATION bin)
 
 # --- smoke tests -------------------------------------------------------------
+# Pure-logic checks (natural sort, sampling, CLI parsing). Links ur-app for
+# CliOptions but constructs no application object.
+add_executable(util_smoketest tests/util_smoketest.cpp)
+target_link_libraries(util_smoketest PRIVATE ur-app)
+
 add_executable(archive_smoketest tests/archive_smoketest.cpp)
 target_link_libraries(archive_smoketest PRIVATE ur-archive)
 

@@ -15,6 +15,7 @@
 
 #include "archive/comic_archive.h"
 #include "model/book.h"
+#include "model/comic_info.h"
 #include "session/book_identity.h"
 
 namespace ur {
@@ -143,11 +144,16 @@ std::unique_ptr<ComicArchive> openOrReport(const QString& path,
 
 SubCommand detectSubCommand(int argc, char** argv)
 {
+    // Exact matches only ("--probe" or "--probe="), so an unknown option like
+    // "--probex" falls through to the normal launch path's error reporting.
+    const auto matches = [](const char* arg, const char* name, size_t len) {
+        return std::strncmp(arg, name, len) == 0
+            && (arg[len] == '\0' || arg[len] == '=');
+    };
     for (int i = 1; i < argc; ++i) {
-        // Matches "--probe", "--cover", and the "=" forms.
-        if (std::strncmp(argv[i], "--probe", 7) == 0)
+        if (matches(argv[i], "--probe", 7))
             return SubCommand::Probe;
-        if (std::strncmp(argv[i], "--cover", 7) == 0)
+        if (matches(argv[i], "--cover", 7))
             return SubCommand::Cover;
     }
     return SubCommand::None;
@@ -168,11 +174,25 @@ int runProbe(const QStringList& args)
     if (!archive)
         return rc;
 
-    const SeriesVolume sv = parseSeriesVolume(book->title());
+    // Filename heuristics first, then real ComicInfo.xml metadata on top —
+    // explicit metadata beats guessing, but both stay best-effort hints.
+    SeriesVolume sv = parseSeriesVolume(book->title());
+    QString title = book->title();
+    if (archive->hasComicInfo()) {
+        const ComicInfoHints info = ComicInfoHints::parse(archive->comicInfoXml());
+        if (!info.title.isEmpty())
+            title = info.title;
+        if (!info.series.isEmpty())
+            sv.series = info.series;
+        if (info.volume)
+            sv.volume = info.volume;
+        else if (info.number)
+            sv.volume = info.number;   // issue number: the closest analogue
+    }
 
     QJsonObject obj;
     obj["id"] = computeBookId(a.path);
-    obj["title"] = book->title();
+    obj["title"] = title;
     obj["page_count"] = book->pageCount();
     obj["kind"] = QStringLiteral("comic");
     obj["series"] = sv.series.isEmpty() ? QJsonValue(QJsonValue::Null)

@@ -4,12 +4,20 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QResizeEvent>
+#include <QWheelEvent>
 #include <algorithm>
+#include <cmath>
 
 #include "decode/decode_service.h"
 #include "model/book.h"
 
 namespace ur {
+
+namespace {
+constexpr qreal kMinZoom = 0.25;
+constexpr qreal kMaxZoom = 8.0;
+constexpr qreal kZoomKeyStep = 1.25;   // per +/- key press
+} // namespace
 
 PagedView::PagedView(QWidget* parent)
     : ReaderView(parent)
@@ -24,6 +32,8 @@ void PagedView::setBook(Book* book, DecodeService* decoder)
     if (m_decoder) {
         connect(m_decoder, &DecodeService::pageReady,
                 this, &PagedView::onPageReady, Qt::UniqueConnection);
+        connect(m_decoder, &DecodeService::pageFailed,
+                this, &PagedView::onPageFailed, Qt::UniqueConnection);
     }
     rebuildUnits();
     m_currentUnit = 0;
@@ -91,7 +101,7 @@ void PagedView::showCurrentUnit()
     if (m_decoder) {
         for (int page : unit)
             m_decoder->request(page);
-        m_decoder->setFocus(unit.first(), 4, 2);
+        m_decoder->setFocus(unit.first(), m_prefetchAhead, m_prefetchBehind);
     }
     emit pageChanged(unit.first());
 }
@@ -102,6 +112,16 @@ void PagedView::onPageReady(int pageIndex, const QImage& image)
     if (it == m_items.end())
         return;   // page is not part of the spread currently on screen
     it.value()->setPixmap(QPixmap::fromImage(image));
+    layoutItems();
+    applyFit();
+}
+
+void PagedView::onPageFailed(int pageIndex, const QString& error)
+{
+    auto it = m_items.find(pageIndex);
+    if (it == m_items.end())
+        return;   // page is not part of the spread currently on screen
+    it.value()->setPixmap(QPixmap::fromImage(errorPlaceholder(pageIndex, error)));
     layoutItems();
     applyFit();
 }
@@ -163,8 +183,41 @@ void PagedView::applyFit()
                                                                    : sWhole;
         break;
     }
+    s *= m_zoom;   // session zoom rides on top of the fit scale
     scale(s, s);
     centerOn(content.center());
+}
+
+void PagedView::zoomBy(qreal factor, bool underMouse)
+{
+    const qreal target = std::clamp(m_zoom * factor, kMinZoom, kMaxZoom);
+    if (qFuzzyCompare(target, m_zoom))
+        return;
+    const qreal apply = target / m_zoom;
+    m_zoom = target;
+
+    // Zoom around the cursor for wheel zoom, the view centre for key zoom.
+    setTransformationAnchor(underMouse ? QGraphicsView::AnchorUnderMouse
+                                       : QGraphicsView::AnchorViewCenter);
+    scale(apply, apply);
+    setTransformationAnchor(QGraphicsView::AnchorViewCenter);
+    updateDragMode();
+}
+
+void PagedView::resetZoom()
+{
+    if (qFuzzyCompare(m_zoom, 1.0))
+        return;
+    m_zoom = 1.0;
+    applyFit();
+    updateDragMode();
+}
+
+void PagedView::updateDragMode()
+{
+    // While zoomed in, left-drag pans the page; at 1:1 every click pages.
+    setDragMode(m_zoom > 1.001 ? QGraphicsView::ScrollHandDrag
+                               : QGraphicsView::NoDrag);
 }
 
 void PagedView::step(int delta)
@@ -209,47 +262,69 @@ void PagedView::setFitMode(FitMode fit)
     applyFit();
 }
 
+void PagedView::refreshUnits()
+{
+    const int lead = currentPage();
+    rebuildUnits();
+    m_currentUnit = unitIndexForPage(lead);
+    showCurrentUnit();
+}
+
 void PagedView::setDoublePage(bool on)
 {
     if (m_doublePage == on)
         return;
-    const int lead = currentPage();
     m_doublePage = on;
-    rebuildUnits();
-    m_currentUnit = unitIndexForPage(lead);
-    showCurrentUnit();
+    refreshUnits();
 }
 
 void PagedView::setCoverAlone(bool on)
 {
     if (m_coverAlone == on)
         return;
-    const int lead = currentPage();
     m_coverAlone = on;
-    rebuildUnits();
-    m_currentUnit = unitIndexForPage(lead);
-    showCurrentUnit();
+    refreshUnits();
 }
 
 void PagedView::setPairOffset(int offset)
 {
     if (m_pairOffset == offset)
         return;
-    const int lead = currentPage();
     m_pairOffset = offset;
-    rebuildUnits();
-    m_currentUnit = unitIndexForPage(lead);
-    showCurrentUnit();
+    refreshUnits();
+}
+
+void PagedView::setPageGap(int gap)
+{
+    gap = std::max(0, gap);
+    if (m_pageGap == gap)
+        return;
+    m_pageGap = gap;
+    layoutItems();
+    applyFit();
 }
 
 void PagedView::mousePressEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton) {
+    // While zoomed in the left button pans (ScrollHandDrag) instead of paging.
+    if (event->button() == Qt::LeftButton
+        && dragMode() == QGraphicsView::NoDrag) {
         step(clickStep(event->pos()));
         event->accept();
         return;
     }
     ReaderView::mousePressEvent(event);
+}
+
+void PagedView::wheelEvent(QWheelEvent* event)
+{
+    if (event->modifiers() & Qt::ControlModifier) {
+        // Smooth exponential zoom; 120 units (one notch) ≈ ×1.2.
+        zoomBy(std::pow(1.0015, event->angleDelta().y()), /*underMouse=*/true);
+        event->accept();
+        return;
+    }
+    ReaderView::wheelEvent(event);
 }
 
 void PagedView::keyPressEvent(QKeyEvent* event)
@@ -262,6 +337,16 @@ void PagedView::keyPressEvent(QKeyEvent* event)
     case Qt::Key_Backspace:
     case Qt::Key_PageUp:
         step(-1);
+        return;
+    case Qt::Key_Plus:
+    case Qt::Key_Equal:
+        zoomBy(kZoomKeyStep);
+        return;
+    case Qt::Key_Minus:
+        zoomBy(1.0 / kZoomKeyStep);
+        return;
+    case Qt::Key_0:
+        resetZoom();
         return;
     case Qt::Key_Right:
         step(m_direction == ReadingDirection::RightToLeft ? -1 : +1);

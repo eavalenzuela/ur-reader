@@ -20,6 +20,16 @@ int HoverScrubber::pageAtX(int x) const
         minimum(), maximum(), x, width(), invertedAppearance());
 }
 
+void HoverScrubber::mousePressEvent(QMouseEvent* event)
+{
+    // Jump straight to the clicked page instead of QSlider's default
+    // page-step. Setting the value first moves the handle under the cursor,
+    // so the forwarded press also begins a drag seamlessly.
+    if (event->button() == Qt::LeftButton)
+        setValue(pageAtX(event->position().toPoint().x()));
+    QSlider::mousePressEvent(event);
+}
+
 void HoverScrubber::mouseMoveEvent(QMouseEvent* event)
 {
     emit hoverPage(pageAtX(event->position().toPoint().x()),

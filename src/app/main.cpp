@@ -19,6 +19,7 @@
 #include <QDebug>
 #include <QGuiApplication>
 #include <QImageReader>
+#include <QTextStream>
 #include <algorithm>
 #include <optional>
 
@@ -92,6 +93,14 @@ int main(int argc, char** argv)
     if (!cli) {
         qCritical().noquote() << error;
         return 2;
+    }
+    if (cli->showHelp) {
+        QTextStream(stdout) << ur::CliOptions::usage() << "\n";
+        return 0;
+    }
+    if (cli->showVersion) {
+        QTextStream(stdout) << "ur-reader " << ur::kVersion << "\n";
+        return 0;
     }
 
     const ur::AppConfig config = ur::AppConfig::load();

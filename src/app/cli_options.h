@@ -7,6 +7,9 @@
 
 namespace ur {
 
+// Single source of truth for the app version (printed by --version).
+inline constexpr const char* kVersion = "1.1.0";
+
 // Parsed command line. See DESIGN.md "Launch (Library -> Reader)":
 //
 //   ur-reader <archive-path> [--page N] [--mode paged|scroll]
@@ -21,8 +24,16 @@ struct CliOptions {
     std::optional<ReadingDirection> direction;    // --direction
     QString                         sessionId;    // --session-id (correlation)
 
-    // Parses argv. On error sets `error` and returns std::nullopt.
+    bool showHelp = false;                        // --help / -h: print + exit 0
+    bool showVersion = false;                     // --version: print + exit 0
+
+    // Parses argv. On error sets `error` and returns std::nullopt. When
+    // showHelp/showVersion is set the remaining options are unvalidated —
+    // callers should print and exit before using them.
     static std::optional<CliOptions> parse(const QStringList& args, QString* error);
+
+    // The full usage text, shared by --help and the bad-arguments error.
+    static QString usage();
 };
 
 } // namespace ur

@@ -17,16 +17,21 @@ drive (see [DESIGN.md](DESIGN.md)).
   wide-spread detection and per-page overrides
 - **Continuous scroll** — vertical webtoon-style reading
 - **Reading direction** — RTL (manga) and LTR, with strict 2-zone navigation
-- **Fit modes** — width, height, whole-page, original, and smart
+- **Fit modes** — width, height, whole-page, original, and smart, cycleable
+  in-app
+- **Zoom & pan** — Ctrl+wheel or `+`/`-`/`0` in paged mode; drag pans while
+  zoomed in (per-session, never persisted)
 - **Threaded decode** — background image decoding with a memory-budgeted
-  LRU cache and prefetch
+  LRU cache and prefetch; failed pages render an explanatory placeholder
+  instead of a silent blank
 - **Scrubber thumbnail preview** — hovering or dragging the page slider pops
   a small preview of the page under the cursor
 - **Resume support** — per-book progress (page, view settings, spread
   overrides) persisted to an atomic JSON file, keyed by a partial-hash book id
 - **ComicInfo.xml hints** — `<Manga>` value sets reading direction; per-page
   `DoublePage="true"` becomes a spread override (both lower-priority than the
-  user's saved choices)
+  user's saved choices); `<Title>`/`<Series>`/`<Volume>` feed `--probe`
+  metadata
 - **Scriptable** — CLI launch arguments in, progress file out; no library
   required
 
@@ -49,6 +54,7 @@ This produces the `build/ur-reader` executable plus per-module smoke tests.
 ```sh
 ur-reader <archive> [--page N] [--mode paged|scroll]
                     [--direction rtl|ltr] [--session-id ID]
+ur-reader --help | --version
 ```
 
 When an option is omitted, the reader falls back through: CLI argument →
@@ -71,11 +77,19 @@ ur-reader --cover <archive> --out cover.png [--max 512]  # downscaled cover
 | `Backspace` / `PageUp` | Previous |
 | `←` `→` | Page by physical direction |
 | `Home` / `End` | First / last page |
+| `G` | Go to page… |
 | `M` / mode button | Toggle paged ↔ scroll |
+| `D` | Toggle double-page spreads |
+| `R` | Toggle reading direction (RTL ↔ LTR) |
+| `Z` | Cycle fit mode (smart → whole → width → height → 1:1) |
+| `O` | Cycle the current page's spread override (auto → pair → single) |
+| Ctrl+wheel, `+` `-` `0` | Zoom in / out / reset (paged; drag pans while zoomed) |
 | `F` | Toggle fullscreen (`Esc` or right-click to exit) |
-| Scrubber | Jump to any page |
+| Scrubber | Click or drag to jump to any page |
 
-In fullscreen the chrome auto-hides and reveals on mouse movement.
+Everything above is also reachable from the right-click context menu. In
+fullscreen the chrome auto-hides and reveals on mouse movement. Advancing
+past the last page shows an end-of-book notice.
 
 ## Project layout
 
@@ -93,7 +107,7 @@ src/
   view/      QGraphicsView reading widgets (paged + scroll)
   session/   book identity, progress file, global config
   app/       CLI, mode resolution, chrome, main window
-tests/       one smoke test per module
+tests/       one smoke test per module, plus util/CLI logic checks
 ```
 
 Each module has a smoke test under `tests/`; the GUI tests run headless via

@@ -14,7 +14,6 @@ namespace ur {
 
 namespace {
 constexpr qreal kEstimateAspect = 1.45;   // assumed height/width before decode
-constexpr qreal kPageGap = 8.0;
 }
 
 ScrollView::ScrollView(QWidget* parent)
@@ -41,6 +40,15 @@ void ScrollView::setSnap(bool on)
         m_snapTimer.stop();
 }
 
+void ScrollView::setPageGap(int gap)
+{
+    const qreal g = std::max(0, gap);   // integral values — exact compare is fine
+    if (m_pageGap == g)
+        return;
+    m_pageGap = g;
+    reflowKeepingAnchor();
+}
+
 qreal ScrollView::displayWidth() const
 {
     const int w = viewport()->width();
@@ -59,6 +67,8 @@ void ScrollView::setBook(Book* book, DecodeService* decoder)
     if (m_decoder) {
         connect(m_decoder, &DecodeService::pageReady,
                 this, &ScrollView::onPageReady, Qt::UniqueConnection);
+        connect(m_decoder, &DecodeService::pageFailed,
+                this, &ScrollView::onPageFailed, Qt::UniqueConnection);
     }
 
     const int n = m_book->pageCount();
@@ -89,9 +99,30 @@ void ScrollView::rebuildLayout()
         }
         item->setPos(0, y);
         m_top[i] = y;
-        y += height + kPageGap;
+        y += height + m_pageGap;
     }
     m_scene.setSceneRect(0, 0, dw, std::max<qreal>(y, 1.0));
+}
+
+void ScrollView::reflowKeepingAnchor()
+{
+    // A page decoding above the viewport changes the heights of everything
+    // before the reader's position — without correction the whole stack
+    // shifts under them. Anchor on the current page's top edge, reflow, then
+    // restore the same offset into that page.
+    const int   anchor = currentPage();
+    const qreal offsetBefore =
+        m_top.isEmpty() ? 0.0 : mapToScene(0, 0).y() - m_top[anchor];
+
+    rebuildLayout();
+
+    if (m_top.isEmpty())
+        return;
+    const qreal target = m_top[anchor] + std::max<qreal>(0.0, offsetBefore);
+    // Identity transform: scene y == scrollbar value (sceneRect starts at 0).
+    m_suppressSnap = true;            // a correction is not user scrolling
+    verticalScrollBar()->setValue(qRound(target));
+    m_suppressSnap = false;
 }
 
 void ScrollView::onPageReady(int pageIndex, const QImage& image)
@@ -99,13 +130,24 @@ void ScrollView::onPageReady(int pageIndex, const QImage& image)
     if (pageIndex < 0 || pageIndex >= m_items.size())
         return;
     m_items[pageIndex]->setPixmap(QPixmap::fromImage(image));
-    rebuildLayout();
+    reflowKeepingAnchor();
+}
+
+void ScrollView::onPageFailed(int pageIndex, const QString& error)
+{
+    if (pageIndex < 0 || pageIndex >= m_items.size())
+        return;
+    if (!m_items[pageIndex]->pixmap().isNull())
+        return;   // keep whatever already rendered
+    m_items[pageIndex]->setPixmap(
+        QPixmap::fromImage(errorPlaceholder(pageIndex, error)));
+    reflowKeepingAnchor();
 }
 
 void ScrollView::refreshVisibleWindow()
 {
     if (m_decoder && !m_items.isEmpty())
-        m_decoder->setFocus(currentPage(), 4, 1);
+        m_decoder->setFocus(currentPage(), m_prefetchAhead, m_prefetchBehind);
 }
 
 int ScrollView::currentPage() const
@@ -164,14 +206,25 @@ void ScrollView::settleSnap()
     m_suppressSnap = false;
 }
 
+void ScrollView::stepViewport(int dir)
+{
+    QScrollBar* bar = verticalScrollBar();
+    // Forward at the bottom = "next past the last page" — same end-of-book
+    // affordance as paged mode instead of silently doing nothing.
+    if (dir > 0 && bar->value() >= bar->maximum()) {
+        emit reachedEnd();
+        return;
+    }
+    const int jump = static_cast<int>(0.9 * viewport()->height());
+    bar->setValue(bar->value() + dir * jump);
+    refreshVisibleWindow();
+}
+
 void ScrollView::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
         // Strict 2-zone, mapped to reading order: forward scrolls down.
-        const int dir = clickStep(event->pos());
-        const int delta = static_cast<int>(dir * 0.9 * viewport()->height());
-        verticalScrollBar()->setValue(verticalScrollBar()->value() + delta);
-        refreshVisibleWindow();
+        stepViewport(clickStep(event->pos()));
         event->accept();
         return;
     }
@@ -180,16 +233,14 @@ void ScrollView::mousePressEvent(QMouseEvent* event)
 
 void ScrollView::keyPressEvent(QKeyEvent* event)
 {
-    const int jump = static_cast<int>(0.9 * viewport()->height());
     switch (event->key()) {
     case Qt::Key_Space:
     case Qt::Key_PageDown:
-        verticalScrollBar()->setValue(verticalScrollBar()->value() + jump);
-        refreshVisibleWindow();
+        stepViewport(+1);
         return;
+    case Qt::Key_Backspace:
     case Qt::Key_PageUp:
-        verticalScrollBar()->setValue(verticalScrollBar()->value() - jump);
-        refreshVisibleWindow();
+        stepViewport(-1);
         return;
     case Qt::Key_Home:
         goToPage(0);

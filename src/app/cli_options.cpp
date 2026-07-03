@@ -2,6 +2,16 @@
 
 namespace ur {
 
+QString CliOptions::usage()
+{
+    return QStringLiteral(
+        "usage: ur-reader <archive> [--page N] [--mode paged|scroll]\n"
+        "                 [--direction rtl|ltr] [--session-id ID]\n"
+        "       ur-reader --probe <archive>\n"
+        "       ur-reader --cover <archive> --out <png> [--max 512]\n"
+        "       ur-reader --help | --version");
+}
+
 std::optional<CliOptions> CliOptions::parse(const QStringList& args, QString* error)
 {
     const auto fail = [error](const QString& msg) -> std::optional<CliOptions> {
@@ -26,7 +36,13 @@ std::optional<CliOptions> CliOptions::parse(const QStringList& args, QString* er
             return QString();
         };
 
-        if (key == QLatin1String("--page")) {
+        if (key == QLatin1String("--help") || key == QLatin1String("-h")) {
+            opt.showHelp = true;
+            return opt;
+        } else if (key == QLatin1String("--version")) {
+            opt.showVersion = true;
+            return opt;
+        } else if (key == QLatin1String("--page")) {
             bool ok = false;
             const int page = valueFor().toInt(&ok);
             if (!ok)
@@ -59,11 +75,8 @@ std::optional<CliOptions> CliOptions::parse(const QStringList& args, QString* er
         }
     }
 
-    if (opt.archivePath.isEmpty()) {
-        return fail(QStringLiteral(
-            "usage: ur-reader <archive> [--page N] [--mode paged|scroll] "
-            "[--direction rtl|ltr] [--session-id ID]"));
-    }
+    if (opt.archivePath.isEmpty())
+        return fail(usage());
     return opt;
 }
 

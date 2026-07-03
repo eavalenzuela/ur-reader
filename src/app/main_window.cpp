@@ -5,9 +5,11 @@
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QEvent>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTimer>
@@ -46,12 +48,30 @@ struct MainWindow::Impl {
     HoverScrubber*    slider     = nullptr;
     QToolButton*      modeButton = nullptr;
     ScrubberPreview*  preview    = nullptr;
+    QLabel*           flash      = nullptr;   // transient overlay message
+    QTimer            flashTimer;
 
     QTimer       saveTimer;
     ProgressData progress;
     AppConfig    config;
     ReadingMode  mode = ReadingMode::Paged;
 };
+
+namespace {
+
+const char* fitModeName(FitMode fit)
+{
+    switch (fit) {
+    case FitMode::Width:    return "width";
+    case FitMode::Height:   return "height";
+    case FitMode::Whole:    return "whole page";
+    case FitMode::Original: return "original (1:1)";
+    case FitMode::Smart:    return "smart";
+    }
+    return "?";
+}
+
+} // namespace
 
 MainWindow::MainWindow(std::unique_ptr<ComicArchive> archive,
                        Book*                         book,
@@ -96,8 +116,12 @@ MainWindow::MainWindow(std::unique_ptr<ComicArchive> archive,
     d->paged->setCoverAlone(d->progress.view.coverAlone);
     d->paged->setPairOffset(d->progress.view.pairOffset);
     d->paged->setDoublePage(d->progress.view.doublePage);
+    d->paged->setPageGap(d->config.pageGap);
+    d->paged->setPrefetch(d->config.prefetchAhead, d->config.prefetchBehind);
     d->scroll->setDirection(d->progress.view.direction);
     d->scroll->setSnap(d->progress.view.snap);
+    d->scroll->setPageGap(d->config.pageGap);
+    d->scroll->setPrefetch(d->config.prefetchAhead, d->config.prefetchBehind);
 
     d->paged->setBook(d->book.get(), d->decoder.get());
     d->scroll->setBook(d->book.get(), d->decoder.get());
@@ -124,9 +148,24 @@ MainWindow::MainWindow(std::unique_ptr<ComicArchive> archive,
                              static_cast<ReaderView*>(d->scroll)}) {
         connect(view, &ReaderView::pageChanged,
                 this, &MainWindow::onPageChanged);
+        connect(view, &ReaderView::reachedEnd, this, [this]() {
+            if (sender() == activeView())
+                flashMessage(QStringLiteral("End of book"));
+        });
         view->viewport()->setMouseTracking(true);
         view->viewport()->installEventFilter(this);
     }
+
+    // --- transient overlay (end-of-book, view-option feedback) ---
+    d->flash = new QLabel(this);
+    d->flash->setStyleSheet(QStringLiteral(
+        "background: rgba(20, 20, 20, 210); color: #eee;"
+        "padding: 6px 16px; border-radius: 6px; font-size: 14px;"));
+    d->flash->setAttribute(Qt::WA_TransparentForMouseEvents);
+    d->flash->hide();
+    d->flashTimer.setSingleShot(true);
+    d->flashTimer.setInterval(1400);
+    connect(&d->flashTimer, &QTimer::timeout, d->flash, &QLabel::hide);
 
     // --- debounced progress save ---
     d->saveTimer.setSingleShot(true);
@@ -247,6 +286,120 @@ void MainWindow::toggleFullscreen()
     }
 }
 
+void MainWindow::toggleDoublePage()
+{
+    const bool on = !d->progress.view.doublePage;
+    d->progress.view.doublePage = on;
+    d->paged->setDoublePage(on);
+    flashMessage(on ? QStringLiteral("Double page: on")
+                    : QStringLiteral("Double page: off"));
+    scheduleProgressSave();
+}
+
+void MainWindow::toggleDirection()
+{
+    const ReadingDirection dir =
+        d->progress.view.direction == ReadingDirection::RightToLeft
+            ? ReadingDirection::LeftToRight
+            : ReadingDirection::RightToLeft;
+    d->progress.view.direction = dir;
+    d->paged->setDirection(dir);
+    d->scroll->setDirection(dir);
+    d->slider->setInvertedAppearance(dir == ReadingDirection::RightToLeft);
+    flashMessage(dir == ReadingDirection::RightToLeft
+                     ? QStringLiteral("Reading direction: right-to-left")
+                     : QStringLiteral("Reading direction: left-to-right"));
+    scheduleProgressSave();
+}
+
+void MainWindow::cycleFitMode()
+{
+    FitMode next = FitMode::Smart;
+    switch (d->progress.view.fit) {
+    case FitMode::Smart:    next = FitMode::Whole;    break;
+    case FitMode::Whole:    next = FitMode::Width;    break;
+    case FitMode::Width:    next = FitMode::Height;   break;
+    case FitMode::Height:   next = FitMode::Original; break;
+    case FitMode::Original: next = FitMode::Smart;    break;
+    }
+    setFitMode(next);
+}
+
+void MainWindow::setFitMode(FitMode fit)
+{
+    if (d->progress.view.fit == fit)
+        return;
+    d->progress.view.fit = fit;
+    d->paged->setFitMode(fit);
+    d->scroll->setFitMode(fit);   // stored; scroll always fits width for now
+    flashMessage(QStringLiteral("Fit: %1")
+                     .arg(QLatin1String(fitModeName(fit))));
+    scheduleProgressSave();
+}
+
+void MainWindow::cycleSpreadOverride()
+{
+    const int pageIndex = activeView()->currentPage();
+    if (pageIndex < 0 || pageIndex >= d->book->pageCount())
+        return;
+
+    Page& page = d->book->page(pageIndex);
+    SpreadOverride next = SpreadOverride::Auto;
+    const char*    label = "auto";
+    switch (page.override) {
+    case SpreadOverride::Auto:
+        next = SpreadOverride::ForcePair;
+        label = "always a spread";
+        break;
+    case SpreadOverride::ForcePair:
+        next = SpreadOverride::ForceSingle;
+        label = "never a spread";
+        break;
+    case SpreadOverride::ForceSingle:
+        next = SpreadOverride::Auto;
+        label = "auto";
+        break;
+    }
+    page.override = next;
+
+    // Persist sparsely: Auto means "no override saved".
+    if (next == SpreadOverride::Auto)
+        d->progress.spreadOverrides.remove(pageIndex);
+    else
+        d->progress.spreadOverrides.insert(pageIndex, next);
+
+    d->paged->refreshUnits();
+    flashMessage(QStringLiteral("Page %1 spread: %2")
+                     .arg(pageIndex + 1)
+                     .arg(QLatin1String(label)));
+    scheduleProgressSave();
+}
+
+void MainWindow::promptGoToPage()
+{
+    const int current = activeView()->currentPage();
+    bool ok = false;
+    const int page = QInputDialog::getInt(
+        this, QStringLiteral("Go to page"),
+        QStringLiteral("Page (1–%1):").arg(d->book->pageCount()),
+        current + 1, 1, d->book->pageCount(), 1, &ok);
+    if (!ok)
+        return;
+    activeView()->goToPage(page - 1);
+    activeView()->setFocus();
+}
+
+void MainWindow::flashMessage(const QString& text)
+{
+    d->flash->setText(text);
+    d->flash->adjustSize();
+    d->flash->move((width() - d->flash->width()) / 2,
+                   height() - d->flash->height() - 48);
+    d->flash->raise();
+    d->flash->show();
+    d->flashTimer.start();
+}
+
 void MainWindow::onPageChanged(int pageIndex)
 {
     if (sender() != activeView())
@@ -277,6 +430,21 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
         setMode(d->mode == ReadingMode::Paged ? ReadingMode::Scroll
                                               : ReadingMode::Paged);
         return;
+    case Qt::Key_D:
+        toggleDoublePage();
+        return;
+    case Qt::Key_R:
+        toggleDirection();
+        return;
+    case Qt::Key_Z:
+        cycleFitMode();
+        return;
+    case Qt::Key_O:
+        cycleSpreadOverride();
+        return;
+    case Qt::Key_G:
+        promptGoToPage();
+        return;
     default:
         QMainWindow::keyPressEvent(event);
     }
@@ -286,11 +454,44 @@ void MainWindow::contextMenuEvent(QContextMenuEvent* event)
 {
     QMenu menu(this);
     const bool paged = d->mode == ReadingMode::Paged;
+
+    menu.addAction(QStringLiteral("Go to page…"),
+                   this, &MainWindow::promptGoToPage);
+    menu.addSeparator();
+
     menu.addAction(paged ? QStringLiteral("Switch to scroll mode")
                          : QStringLiteral("Switch to paged mode"),
                    this, [this, paged]() {
                        setMode(paged ? ReadingMode::Scroll : ReadingMode::Paged);
                    });
+
+    QAction* doubleAction = menu.addAction(QStringLiteral("Double page"),
+                                           this, &MainWindow::toggleDoublePage);
+    doubleAction->setCheckable(true);
+    doubleAction->setChecked(d->progress.view.doublePage);
+
+    QAction* rtlAction =
+        menu.addAction(QStringLiteral("Right-to-left reading"),
+                       this, &MainWindow::toggleDirection);
+    rtlAction->setCheckable(true);
+    rtlAction->setChecked(d->progress.view.direction
+                          == ReadingDirection::RightToLeft);
+
+    QMenu* fitMenu = menu.addMenu(QStringLiteral("Fit"));
+    for (FitMode fit : {FitMode::Smart, FitMode::Whole, FitMode::Width,
+                        FitMode::Height, FitMode::Original}) {
+        QAction* a = fitMenu->addAction(
+            QString::fromLatin1(fitModeName(fit)),
+            this, [this, fit]() { setFitMode(fit); });
+        a->setCheckable(true);
+        a->setChecked(d->progress.view.fit == fit);
+    }
+
+    menu.addAction(QStringLiteral("Cycle spread override (page %1)")
+                       .arg(activeView()->currentPage() + 1),
+                   this, &MainWindow::cycleSpreadOverride);
+    menu.addSeparator();
+
     menu.addAction(isFullScreen() ? QStringLiteral("Exit fullscreen")
                                   : QStringLiteral("Enter fullscreen"),
                    this, &MainWindow::toggleFullscreen);
@@ -305,6 +506,14 @@ void MainWindow::closeEvent(QCloseEvent* event)
     d->progress.progress.lastRead = QDateTime::currentDateTimeUtc();
     ProgressFile::save(d->progress);
     QMainWindow::closeEvent(event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    if (d->flash && d->flash->isVisible())
+        d->flash->move((width() - d->flash->width()) / 2,
+                       height() - d->flash->height() - 48);
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)

@@ -24,6 +24,17 @@ bool parseBoolAttr(QStringView v)
         || v == QLatin1String("1");
 }
 
+// <Volume> / <Number> as an integer, when the text is one ("3", "03"). A
+// non-integral issue number ("1.5") yields nullopt — best-effort, never wrong.
+std::optional<int> parseIntElement(const QString& text)
+{
+    bool ok = false;
+    const int v = text.trimmed().toInt(&ok);
+    if (!ok)
+        return std::nullopt;
+    return v;
+}
+
 } // namespace
 
 ComicInfoHints ComicInfoHints::parse(const QByteArray& xml)
@@ -41,6 +52,14 @@ ComicInfoHints ComicInfoHints::parse(const QByteArray& xml)
         const QStringView name = r.name();
         if (name == QLatin1String("Manga")) {
             out.manga = parseMangaValue(r.readElementText());
+        } else if (name == QLatin1String("Title")) {
+            out.title = r.readElementText().trimmed();
+        } else if (name == QLatin1String("Series")) {
+            out.series = r.readElementText().trimmed();
+        } else if (name == QLatin1String("Volume")) {
+            out.volume = parseIntElement(r.readElementText());
+        } else if (name == QLatin1String("Number")) {
+            out.number = parseIntElement(r.readElementText());
         } else if (name == QLatin1String("Page")) {
             const QXmlStreamAttributes attrs = r.attributes();
             if (!attrs.hasAttribute(QLatin1String("Image")))
