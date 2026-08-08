@@ -7,6 +7,22 @@ namespace ur {
 
 namespace {
 
+// Nothing in the archive is trusted for length. A --probe of a hostile file
+// prints <Title> straight to stdout, where a library reads it into its catalog
+// and renders it in a shelf — a 500 MB title would cost memory in both
+// processes and corrupt the display in one of them. Real titles are short.
+constexpr int kMaxFieldChars = 512;
+
+// Likewise for <Pages>: the map is keyed by an attacker-chosen page number, so
+// millions of <Page Image="N"/> elements would otherwise become millions of
+// QHash entries for a book with three pages.
+constexpr int kMaxPageHints = 4096;
+
+QString field(QXmlStreamReader& r)
+{
+    return r.readElementText().trimmed().left(kMaxFieldChars);
+}
+
 MangaHint parseMangaValue(const QString& v)
 {
     if (v.compare(QLatin1String("YesAndRightToLeft"), Qt::CaseInsensitive) == 0)
@@ -51,16 +67,18 @@ ComicInfoHints ComicInfoHints::parse(const QByteArray& xml)
 
         const QStringView name = r.name();
         if (name == QLatin1String("Manga")) {
-            out.manga = parseMangaValue(r.readElementText());
+            out.manga = parseMangaValue(field(r));
         } else if (name == QLatin1String("Title")) {
-            out.title = r.readElementText().trimmed();
+            out.title = field(r);
         } else if (name == QLatin1String("Series")) {
-            out.series = r.readElementText().trimmed();
+            out.series = field(r);
         } else if (name == QLatin1String("Volume")) {
-            out.volume = parseIntElement(r.readElementText());
+            out.volume = parseIntElement(field(r));
         } else if (name == QLatin1String("Number")) {
-            out.number = parseIntElement(r.readElementText());
+            out.number = parseIntElement(field(r));
         } else if (name == QLatin1String("Page")) {
+            if (out.pages.size() >= kMaxPageHints)
+                continue;
             const QXmlStreamAttributes attrs = r.attributes();
             if (!attrs.hasAttribute(QLatin1String("Image")))
                 continue;
@@ -72,7 +90,7 @@ ComicInfoHints ComicInfoHints::parse(const QByteArray& xml)
             if (attrs.hasAttribute(QLatin1String("DoublePage")))
                 p.doublePage = parseBoolAttr(attrs.value(QLatin1String("DoublePage")));
             if (attrs.hasAttribute(QLatin1String("Type")))
-                p.type = attrs.value(QLatin1String("Type")).toString();
+                p.type = attrs.value(QLatin1String("Type")).left(kMaxFieldChars).toString();
             out.pages.insert(idx, p);
         }
     }

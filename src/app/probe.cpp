@@ -14,6 +14,7 @@
 #include <optional>
 
 #include "archive/comic_archive.h"
+#include "decode/decode_limits.h"
 #include "model/book.h"
 #include "model/comic_info.h"
 #include "session/book_identity.h"
@@ -46,7 +47,13 @@ SubArgs parseSubArgs(const QStringList& args)
         };
 
         if (key == QLatin1String("--probe") || key == QLatin1String("--cover")) {
-            continue;   // the subcommand token; value (if any) ignored here
+            // The subcommand token. detectSubCommand() deliberately accepts
+            // "--probe=<path>", so the value has to land somewhere: dropping
+            // it here made that documented form always fail with "missing
+            // <path>".
+            if (arg.contains(QLatin1Char('=')) && r.path.isEmpty())
+                r.path = arg.section(QLatin1Char('='), 1);
+            continue;
         } else if (key == QLatin1String("--out")) {
             r.out = valueFor();
         } else if (key == QLatin1String("--max")) {
@@ -209,6 +216,7 @@ int runProbe(const QStringList& args)
 
 int runCover(const QStringList& args)
 {
+    applyImageDecodeLimits();
     QTextStream err(stderr);
     const SubArgs a = parseSubArgs(args);
     if (!a.error.isEmpty()) {
@@ -241,6 +249,13 @@ int runCover(const QStringList& args)
     // Downscale to the longest-edge target with setScaledSize so we never
     // decode pixels we'll throw away; never upscale a small cover.
     const QSize full = reader.size();
+    QString sizeError;
+    if (!decodableSize(full, &sizeError)) {
+        // setScaledSize is a request, not a guarantee — codecs that cannot
+        // scale during decode still allocate the full image first.
+        err << "could not decode cover page: " << sizeError << "\n";
+        return 1;
+    }
     if (full.isValid() && (full.width() > a.max || full.height() > a.max)) {
         QSize scaled = full;
         scaled.scale(a.max, a.max, Qt::KeepAspectRatio);

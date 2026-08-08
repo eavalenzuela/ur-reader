@@ -19,7 +19,12 @@ struct AppConfig {
     int         prefetchBehind = 2;
 
     static AppConfig load();        // from AppConfigLocation; defaults if absent
-    bool         save() const;
+    bool             save() const;
+
+    // Whether the config file is on disk. The reader writes the defaults out
+    // once, on first run, so the settings that have no in-app control are
+    // discoverable as a file rather than by reading the source.
+    static bool      fileExists();
 };
 
 } // namespace ur

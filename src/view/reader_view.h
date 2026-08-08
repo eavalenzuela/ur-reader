@@ -22,7 +22,19 @@ public:
 
     virtual void setBook(Book* book, DecodeService* decoder) = 0;
     virtual void goToPage(int pageIndex) = 0;
+
+    // One step in *reading order*: +1 next, -1 previous. A page turn in paged
+    // mode, a viewport jump in scroll mode — the same verb the click zones and
+    // Space use, exposed so menu entries drive the identical code path.
+    virtual void advance(int delta) = 0;
     virtual int  currentPage() const = 0;
+
+    // The last page index currently on screen. Differs from currentPage()
+    // only in a double-page spread, where both pages have been read but only
+    // the first identifies the position. "Finished the book" has to be judged
+    // from this one, or a final unit of [n-2, n-1] never counts as reaching
+    // the end.
+    virtual int  currentPageEnd() const { return currentPage(); }
 
     virtual void setDirection(ReadingDirection dir);
     virtual void setFitMode(FitMode fit);
@@ -33,7 +45,6 @@ public:
 signals:
     void pageChanged(int pageIndex);
     void reachedEnd();         // "next" issued past the last page
-    void chromeRequested();    // right-click / chrome-reveal intent
 
 protected:
     // Maps a click x-position to a step in *reading order* (-1 prev / +1

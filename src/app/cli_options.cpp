@@ -1,5 +1,6 @@
 #include "app/cli_options.h"
 
+
 namespace ur {
 
 QString CliOptions::usage()
@@ -7,6 +8,8 @@ QString CliOptions::usage()
     return QStringLiteral(
         "usage: ur-reader <archive> [--page N] [--mode paged|scroll]\n"
         "                 [--direction rtl|ltr] [--session-id ID]\n"
+        "       (--session-id is accepted and ignored: the reader records no\n"
+        "        per-launch identity — see DESIGN.md)\n"
         "       ur-reader --probe <archive>\n"
         "       ur-reader --cover <archive> --out <png> [--max 512]\n"
         "       ur-reader --help | --version");
@@ -49,22 +52,26 @@ std::optional<CliOptions> CliOptions::parse(const QStringList& args, QString* er
                 return fail(QStringLiteral("--page requires an integer"));
             opt.page = page;
         } else if (key == QLatin1String("--mode")) {
-            const QString v = valueFor();
-            if (v == QLatin1String("paged"))
-                opt.mode = ReadingMode::Paged;
-            else if (v == QLatin1String("scroll"))
-                opt.mode = ReadingMode::Scroll;
-            else
+            // The spellings come from ur-core, which is also what writes them
+            // into the progress file — one vocabulary, so a value the library
+            // reads back is always a value the reader accepts.
+            bool ok = false;
+            const ReadingMode m = readingModeFromString(valueFor(), &ok);
+            if (!ok)
                 return fail(QStringLiteral("--mode must be 'paged' or 'scroll'"));
+            opt.mode = m;
         } else if (key == QLatin1String("--direction")) {
-            const QString v = valueFor();
-            if (v == QLatin1String("rtl"))
-                opt.direction = ReadingDirection::RightToLeft;
-            else if (v == QLatin1String("ltr"))
-                opt.direction = ReadingDirection::LeftToRight;
-            else
+            bool ok = false;
+            const ReadingDirection dir =
+                readingDirectionFromString(valueFor(), &ok);
+            if (!ok)
                 return fail(QStringLiteral("--direction must be 'rtl' or 'ltr'"));
+            opt.direction = dir;
         } else if (key == QLatin1String("--session-id")) {
+            // Accepted so a library that passes one is not rejected, then
+            // deliberately dropped: nothing in the progress schema records a
+            // session, so pretending otherwise would be the lie. See
+            // CliOptions::sessionId.
             opt.sessionId = valueFor();
         } else if (arg.startsWith(QLatin1String("--"))) {
             return fail(QStringLiteral("unknown option: %1").arg(arg));

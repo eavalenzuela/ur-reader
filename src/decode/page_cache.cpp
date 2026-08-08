@@ -56,9 +56,12 @@ void PageCache::clear()
 
 void PageCache::evictToBudget()
 {
-    // Drop least-recently-used entries until within budget. Keep at least one
-    // entry so a single oversized image is still usable.
-    while (m_used > m_budget && m_lru.size() > 1) {
+    // Drop least-recently-used entries until within budget — including the
+    // last one. A page that alone exceeds the whole budget used to be exempt
+    // and pinned in memory forever; the caller already holds the image it just
+    // put here, so dropping it costs a re-decode if it is ever wanted again
+    // and keeps the budget an actual budget.
+    while (m_used > m_budget && !m_lru.isEmpty()) {
         const int victim = m_lru.takeLast();
         auto it = m_images.find(victim);
         if (it != m_images.end()) {

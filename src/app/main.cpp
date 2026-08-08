@@ -29,6 +29,7 @@
 #include "app/probe.h"
 #include "archive/comic_archive.h"
 #include "core/stratified_sample.h"
+#include "decode/decode_limits.h"
 #include "model/book.h"
 #include "model/comic_info.h"
 #include "session/app_config.h"
@@ -36,6 +37,10 @@
 #include "session/progress_file.h"
 
 namespace {
+
+// Enough of an entry for QImageReader to report its dimensions. Every format
+// we accept puts them in the first few bytes; 64 KB is generous.
+constexpr qint64 kHeaderPrefixBytes = 64 * 1024;
 
 // Probes image headers (cheap — no full decode) so reading-mode
 // auto-detection has page sizes to work with at startup. We stratify the
@@ -47,8 +52,12 @@ void probePageSizes(ur::ComicArchive* archive, ur::Book* book, int sampleCount)
     // Stratified across the whole book and read in ascending order — that
     // keeps the archive cursor on its fast path and avoids being fooled by
     // a wide cover or a run of front-matter spreads.
+    //
+    // Prefix reads, not whole entries: this runs on the GUI thread *before
+    // the window exists*, so decompressing 20 full pages here is time the
+    // user spends looking at a launcher that appears to have hung.
     for (int idx : ur::stratifiedSample(book->pageCount(), sampleCount)) {
-        QByteArray bytes = archive->readEntry(idx, nullptr);
+        QByteArray bytes = archive->readEntryPrefix(idx, kHeaderPrefixBytes, nullptr);
         if (bytes.isEmpty())
             continue;
         QBuffer buffer(&bytes);
@@ -64,6 +73,11 @@ void probePageSizes(ur::ComicArchive* archive, ur::Book* book, int sampleCount)
 
 int main(int argc, char** argv)
 {
+    // Stated before anything can decode: what a page image is allowed to cost
+    // is our decision, not the archive's and not an inherited Qt default that
+    // the environment can raise (see decode_limits.h).
+    ur::applyImageDecodeLimits();
+
     // Non-interactive subcommands for a launching library. Detected from raw
     // argv before any application object exists, so each gets the lightest one:
     // --probe needs no GUI; --cover needs Qt's image plugins (QGuiApplication);
@@ -104,6 +118,12 @@ int main(int argc, char** argv)
     }
 
     const ur::AppConfig config = ur::AppConfig::load();
+    // Write the defaults out on first run. The file is the only way to reach
+    // the global settings that have no in-app control (cache budget, prefetch
+    // window); leaving it absent meant discovering the key names by reading
+    // app_config.cpp.
+    if (!ur::AppConfig::fileExists())
+        config.save();
 
     auto archive = ur::ComicArchive::open(cli->archivePath, &error);
     if (!archive) {
@@ -123,9 +143,11 @@ int main(int argc, char** argv)
     const QString bookId = ur::computeBookId(cli->archivePath);
     const auto saved = ur::ProgressFile::load(bookId);
 
-    // Auto-detection only matters when neither CLI nor saved state decides it.
-    if (!cli->mode && !saved)
-        probePageSizes(archive.get(), book.get(), 20);
+    // Always sample: mode auto-detection only needs this when neither the CLI
+    // nor saved state decides the mode, but the decode service also uses the
+    // sampled sizes to know what a page of this book costs before it has
+    // decoded one. Reading 20 image headers is a handful of 64 KB reads.
+    probePageSizes(archive.get(), book.get(), 20);
 
     // ComicInfo per-page DoublePage hints become ForcePair overrides. Saved
     // user overrides take precedence — MainWindow re-applies them on top of
@@ -141,18 +163,11 @@ int main(int argc, char** argv)
             book->page(idx).override = ur::SpreadOverride::ForcePair;
     }
 
-    ur::ProgressData progress = saved.value_or(ur::ProgressData{});
-    progress.schema = 1;
-    progress.book.id = bookId;
-    progress.book.path = cli->archivePath;
-    progress.book.title = book->title();
-    progress.book.pageCount = book->pageCount();
-
-    const QDateTime now = QDateTime::currentDateTimeUtc();
-    if (!progress.progress.firstOpened.isValid())
-        progress.progress.firstOpened = now;
-    progress.progress.lastRead = now;
-    progress.progress.openCount += 1;
+    // The schema's rules for first_opened / open_count / last_read live in
+    // ur-core, so every reader stamps them identically (and identically
+    // safely — a hand-edited open_count no longer overflows on the way in).
+    ur::ProgressData progress = ur::ProgressFile::beginSession(
+        saved, bookId, cli->archivePath, book->title(), book->pageCount());
 
     progress.view.mode = ur::ModeResolver::resolve(
         cli->mode,

@@ -19,6 +19,11 @@ QString configPath()
 
 } // namespace
 
+bool AppConfig::fileExists()
+{
+    return QFileInfo::exists(configPath());
+}
+
 AppConfig AppConfig::load()
 {
     AppConfig cfg;   // defaults

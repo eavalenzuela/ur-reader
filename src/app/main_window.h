@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QMainWindow>
 #include <memory>
 
@@ -38,10 +39,17 @@ public slots:
     void setFitMode(FitMode fit);
     void cycleSpreadOverride();       // 'O' key + context menu, current page
     void promptGoToPage();            // 'G' key + context menu
+    void toggleAutoTrim();            // 'T' key + view-options menu
+    void toggleSnap();                // 'S' key + view-options menu
+    void toggleCoverAlone();          // view-options menu
+    void nudgePairOffset(int delta);  // view-options menu
+    void setBackgroundColor(const QColor& color);   // global, persisted
+    void showShortcuts();             // 'F1' / '?' — the only in-app key list
 
 private slots:
     void onPageChanged(int pageIndex);
     void scheduleProgressSave();      // debounced via a QTimer
+    void flushProgress();             // write, unless nothing actually changed
 
 protected:
     void keyPressEvent(QKeyEvent*) override;
@@ -52,6 +60,10 @@ protected:
 
 private:
     void        buildToolBar();
+    void        buildActions();                      // real QActions, so the
+                                                     // context menu can show
+                                                     // the keys they are bound to
+    void        ensureViewReady(ReadingMode mode);   // lazy setBook
     void        updateModeButton();
     void        updateChrome(int pageIndex);
     void        flashMessage(const QString& text);   // transient overlay

@@ -22,7 +22,11 @@ struct CliOptions {
     std::optional<int>              page;         // --page
     std::optional<ReadingMode>      mode;         // --mode
     std::optional<ReadingDirection> direction;    // --direction
-    QString                         sessionId;    // --session-id (correlation)
+    // --session-id. PARSED AND DELIBERATELY UNUSED: the progress schema has
+    // no session field, so there is nothing to correlate a launch with. The
+    // option is still accepted (a library that always passes one must not be
+    // rejected) and is kept here so the value is at least inspectable.
+    QString                         sessionId;
 
     bool showHelp = false;                        // --help / -h: print + exit 0
     bool showVersion = false;                     // --version: print + exit 0

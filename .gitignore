@@ -1,7 +1,8 @@
 # Build output
 build/
 
-# Generated test render artifacts (produced by the GUI smoke tests)
+# Generated test render artifacts. The GUI smoke tests write their grabs to a
+# temp dir now; this stays to catch anything produced by an older binary.
 test_data/_*.png
 
 # Editor / Qt cruft

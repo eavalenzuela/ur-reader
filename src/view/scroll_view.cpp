@@ -1,5 +1,6 @@
 #include "view/scroll_view.h"
 
+#include <QApplication>
 #include <QGraphicsPixmapItem>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -14,6 +15,10 @@ namespace ur {
 
 namespace {
 constexpr qreal kEstimateAspect = 1.45;   // assumed height/width before decode
+
+// Extra pages kept in pixmap form beyond the prefetch window, so a small
+// scroll back and forth doesn't thrash the decoder.
+constexpr int kRetainMargin = 2;
 }
 
 ScrollView::ScrollView(QWidget* parent)
@@ -24,9 +29,29 @@ ScrollView::ScrollView(QWidget* parent)
     // Scroll mode keeps the identity transform and scales the page items
     // themselves, so scene coordinates equal on-screen pixels.
 
+    // Drag is the primary input for a webtoon; a scrollbar is the only cue
+    // that the chapter continues past the viewport, so unlike paged mode we
+    // want one.
+    setDragMode(QGraphicsView::ScrollHandDrag);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
     m_snapTimer.setSingleShot(true);
     m_snapTimer.setInterval(120);   // idle-settle window after the last scroll
     connect(&m_snapTimer, &QTimer::timeout, this, &ScrollView::settleSnap);
+}
+
+ScrollView::~ScrollView()
+{
+    // Destroying a QGraphicsScene makes its view reset the scrollbar, which
+    // re-enters scrollContentsBy — after this object's own members are gone,
+    // and with the decoder still able to answer a prefetch request with a
+    // cached page that would be written into a freed scene item. Unhook
+    // everything and drop the scene now, while we are still whole.
+    m_tearingDown = true;
+    if (m_decoder)
+        disconnect(m_decoder, nullptr, this, nullptr);
+    m_snapTimer.stop();
+    setScene(nullptr);
 }
 
 void ScrollView::setSnap(bool on)
@@ -61,7 +86,9 @@ void ScrollView::setBook(Book* book, DecodeService* decoder)
     m_decoder = decoder;
     m_scene.clear();
     m_items.clear();
+    m_rendered.clear();
     m_top.clear();
+    m_focusPage = -1;
     if (!m_book)
         return;
     if (m_decoder) {
@@ -73,6 +100,7 @@ void ScrollView::setBook(Book* book, DecodeService* decoder)
 
     const int n = m_book->pageCount();
     m_items.reserve(n);
+    m_rendered.resize(n);
     m_top.resize(n);
     for (int i = 0; i < n; ++i)
         m_items.append(m_scene.addPixmap(QPixmap()));
@@ -81,18 +109,35 @@ void ScrollView::setBook(Book* book, DecodeService* decoder)
     refreshVisibleWindow();
 }
 
+QSize ScrollView::layoutSizeFor(int pageIndex) const
+{
+    // The size the layout reserves for a page must not depend on whether its
+    // pixmap is currently resident, or releasing an off-screen page would
+    // resize the stack under the reader. Remembered render size first, then
+    // whatever the model learned from a probe or an earlier decode.
+    if (pageIndex >= 0 && pageIndex < m_rendered.size()
+        && !m_rendered[pageIndex].isEmpty())
+        return m_rendered[pageIndex];
+    if (m_book && pageIndex >= 0 && pageIndex < m_book->pageCount()) {
+        const Page& p = m_book->page(pageIndex);
+        if (p.sizeKnown && !p.pixelSize.isEmpty())
+            return p.pixelSize;
+    }
+    return {};
+}
+
 void ScrollView::rebuildLayout()
 {
     const qreal dw = displayWidth();
     qreal y = 0;
     for (int i = 0; i < m_items.size(); ++i) {
         QGraphicsPixmapItem* item = m_items[i];
-        const QPixmap pm = item->pixmap();
+        const QSize known = layoutSizeFor(i);
         qreal height;
-        if (!pm.isNull() && pm.width() > 0) {
-            const qreal scale = dw / pm.width();
+        if (known.width() > 0 && known.height() > 0) {
+            const qreal scale = dw / known.width();
             item->setScale(scale);
-            height = pm.height() * scale;
+            height = known.height() * scale;
         } else {
             item->setScale(1.0);
             height = dw * kEstimateAspect;   // estimate until the page decodes
@@ -125,11 +170,18 @@ void ScrollView::reflowKeepingAnchor()
     m_suppressSnap = false;
 }
 
+void ScrollView::setPagePixmap(int pageIndex, const QPixmap& pm)
+{
+    m_items[pageIndex]->setPixmap(pm);
+    if (!pm.isNull())
+        m_rendered[pageIndex] = pm.size();
+}
+
 void ScrollView::onPageReady(int pageIndex, const QImage& image)
 {
     if (pageIndex < 0 || pageIndex >= m_items.size())
         return;
-    m_items[pageIndex]->setPixmap(QPixmap::fromImage(image));
+    setPagePixmap(pageIndex, QPixmap::fromImage(image));
     reflowKeepingAnchor();
 }
 
@@ -139,15 +191,31 @@ void ScrollView::onPageFailed(int pageIndex, const QString& error)
         return;
     if (!m_items[pageIndex]->pixmap().isNull())
         return;   // keep whatever already rendered
-    m_items[pageIndex]->setPixmap(
-        QPixmap::fromImage(errorPlaceholder(pageIndex, error)));
+    setPagePixmap(pageIndex,
+                  QPixmap::fromImage(errorPlaceholder(pageIndex, error)));
     reflowKeepingAnchor();
 }
 
 void ScrollView::refreshVisibleWindow()
 {
-    if (m_decoder && !m_items.isEmpty())
-        m_decoder->setFocus(currentPage(), m_prefetchAhead, m_prefetchBehind);
+    if (!m_decoder || m_items.isEmpty())
+        return;
+    const int centre = currentPage();
+    m_focusPage = centre;
+    m_decoder->setFocus(centre, m_prefetchAhead, m_prefetchBehind);
+    releaseOutsideWindow(centre);
+}
+
+void ScrollView::releaseOutsideWindow(int centrePage)
+{
+    const int lo = centrePage - m_prefetchBehind - kRetainMargin;
+    const int hi = centrePage + m_prefetchAhead + kRetainMargin;
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (i >= lo && i <= hi)
+            continue;
+        if (!m_items[i]->pixmap().isNull())
+            m_items[i]->setPixmap(QPixmap());   // m_rendered keeps the layout
+    }
 }
 
 int ScrollView::currentPage() const
@@ -174,10 +242,24 @@ void ScrollView::goToPage(int pageIndex)
     refreshVisibleWindow();
 }
 
+void ScrollView::advance(int delta)
+{
+    stepViewport(delta);
+}
+
 void ScrollView::scrollContentsBy(int dx, int dy)
 {
+    if (m_tearingDown)
+        return;
     ReaderView::scrollContentsBy(dx, dy);
-    emit pageChanged(currentPage());
+    const int page = currentPage();
+    emit pageChanged(page);
+    // Wheel and drag scrolling move the reader without going through
+    // goToPage(), so this is the only place that notices they left the
+    // prefetch window. Guarded on the page actually changing: refreshing can
+    // reflow, which scrolls, which lands back here.
+    if (page != m_focusPage)
+        refreshVisibleWindow();
     // Restart the settle timer on every scroll so we only snap when the user
     // (or a programmatic jump) actually stops moving the viewport.
     if (m_snap && !m_suppressSnap)
@@ -223,12 +305,27 @@ void ScrollView::stepViewport(int dir)
 void ScrollView::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
-        // Strict 2-zone, mapped to reading order: forward scrolls down.
-        stepViewport(clickStep(event->pos()));
-        event->accept();
-        return;
+        // Remember where the press landed and let QGraphicsView start a hand
+        // drag. Whether this was a click or a drag is only knowable on
+        // release; deciding at press time is what made drag-to-scroll — the
+        // primary input for a webtoon — impossible.
+        m_pressPos = event->pos();
+        m_pressValid = true;
     }
     ReaderView::mousePressEvent(event);
+}
+
+void ScrollView::mouseReleaseEvent(QMouseEvent* event)
+{
+    ReaderView::mouseReleaseEvent(event);
+    if (event->button() != Qt::LeftButton || !m_pressValid)
+        return;
+    m_pressValid = false;
+    if ((event->pos() - m_pressPos).manhattanLength()
+        > QApplication::startDragDistance())
+        return;                       // that was a drag, and it already scrolled
+    // Strict 2-zone, mapped to reading order: forward scrolls down.
+    stepViewport(clickStep(m_pressPos));
 }
 
 void ScrollView::keyPressEvent(QKeyEvent* event)

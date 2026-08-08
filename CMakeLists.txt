@@ -105,6 +105,11 @@ target_link_libraries(model_smoketest PRIVATE ur-model)
 add_executable(cache_smoketest tests/cache_smoketest.cpp)
 target_link_libraries(cache_smoketest PRIVATE ur-decode)
 
+# Hostile-archive regressions. Generates its own fixtures into a temp dir —
+# decompression bombs and lying headers do not belong in test_data/.
+add_executable(security_smoketest tests/security_smoketest.cpp)
+target_link_libraries(security_smoketest PRIVATE ur-decode)
+
 add_executable(decode_smoketest tests/decode_smoketest.cpp)
 target_link_libraries(decode_smoketest PRIVATE ur-decode)
 
@@ -122,3 +127,30 @@ target_link_libraries(app_smoketest PRIVATE ur-app)
 add_executable(probe_smoketest tests/probe_smoketest.cpp)
 target_link_libraries(probe_smoketest PRIVATE Qt6::Gui)
 add_dependencies(probe_smoketest ur-reader)
+
+# --- ctest ---------------------------------------------------------------
+# The smoke tests were built but never registered, so `ctest` ran nothing.
+# The GUI ones need Qt's offscreen platform; all of them get a scratch HOME
+# and XDG dirs so a test run can never touch the real progress files.
+enable_testing()
+
+set(_ur_test_home "${CMAKE_CURRENT_BINARY_DIR}/test-home")
+file(MAKE_DIRECTORY "${_ur_test_home}")
+set(_ur_test_env
+    "HOME=${_ur_test_home}"
+    "XDG_DATA_HOME=${_ur_test_home}/.local/share"
+    "XDG_CONFIG_HOME=${_ur_test_home}/.config"
+    "XDG_CACHE_HOME=${_ur_test_home}/.cache"
+    "QT_QPA_PLATFORM=offscreen"
+)
+set(_ur_sample "${CMAKE_CURRENT_SOURCE_DIR}/test_data/sample.cbz")
+
+foreach(_t util archive model decode session view app)
+    add_test(NAME ${_t} COMMAND ${_t}_smoketest "${_ur_sample}")
+endforeach()
+add_test(NAME cache COMMAND cache_smoketest)
+add_test(NAME security COMMAND security_smoketest)
+add_test(NAME probe COMMAND probe_smoketest "${_ur_sample}")
+
+set_tests_properties(util archive model decode session view app cache security probe
+                     PROPERTIES ENVIRONMENT "${_ur_test_env}")

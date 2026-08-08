@@ -80,8 +80,11 @@ not link Qt GUI.
   (Tar). Format is detected from file content, not the extension.
 - **Paged rendering**: `QGraphicsView` + `QGraphicsScene` — smooth zoom/pan,
   fit modes, and double-page layout (two `QGraphicsPixmapItem`s).
-- **Scroll rendering**: QML `ListView`/`Flickable` with delegate recycling, or
-  a tall `QGraphicsScene`. Recycling preferred for very long webtoon chapters.
+- **Scroll rendering**: a tall `QGraphicsScene` with one item per page (one
+  toolkit, see "Resolved decisions"). Recycling is done on the *pixmaps*, not
+  the items: an item's geometry is permanent — it is what the layout is made
+  of — but its image is released once the reader scrolls away from it, so
+  memory follows the reading window rather than the number of pages visited.
 - **Decode pipeline**: `QImageReader` on a `QThreadPool`; custom LRU cache
   (not `QPixmapCache` — we want explicit memory control).
 - **Page ordering**: natural sort of archive entry names. Never trust the
@@ -109,7 +112,11 @@ toggle is just "user-supplied detection result" — one code path.
 
 ### Auto-detection
 
-Sample ~5–10 pages' aspect ratios:
+At startup the reader reads the *headers* of ~20 pages stratified across the
+book — a 64 KB prefix of each entry, never a full decompression, so this stays
+cheap enough to run on every open. It is not only mode detection that wants
+these numbers: spread grouping and the decoder's memory budget both need to
+know what a page of this book costs before one has been decoded.
 
 - Most pages very tall (height/width ≳ 2.5), often uniform width → **scroll**.
 - Normal page ratio (height/width ≈ 1.4) → **paged**.
@@ -121,16 +128,24 @@ standalone double-page spread, so double-page mode does not mispair it with a
 normal portrait page. The user can override per page (force-single /
 force-pair); overrides persist in the progress file.
 
+Page sizes are learned lazily — sampled at startup, filled in as pages decode
+— so the grouping is provisional. When a page turns out to be wide after the
+units were built, the view re-pairs and returns the reader to the page they
+asked for, rather than leaving them one page off for the rest of the session.
+
 ---
 
 ## Navigation
 
 ### Paged mode
 
-- **Click zones**: strict 2-zone — left half / right half. Every pixel pages.
-  Zones map to **reading order**, not screen sides: in RTL the left zone is
-  "next." Zones flip automatically with reading direction, including when the
-  user toggles direction mid-book.
+- **Click zones**: strict 2-zone — left half / right half. Every pixel of the
+  page area pages; a press only counts as a page turn if the pointer has not
+  moved past the drag threshold by the time it is released, so paging keeps
+  working while zoomed in (where a drag pans instead). Zones map to **reading
+  order**, not screen sides: in RTL the left zone is "next." Zones flip
+  automatically with reading direction, including when the user toggles
+  direction mid-book.
 - **Keyboard**:
   - `Space` / `PageDown` = **next**, always (reading-order, never flips).
   - `←` / `→` = **physical** direction (left arrow always moves left visually;
@@ -141,6 +156,13 @@ force-pair); overrides persist in the progress file.
   - `D` = toggle double-page. `M` = toggle reading mode.
   - `R` = toggle reading direction. `Z` = cycle fit mode.
   - `O` = cycle the current page's spread override (auto → pair → single).
+  - `T` = toggle auto-trim. `S` = toggle scroll-mode snap.
+  - `F1` / `?` = the keyboard & mouse list. Every window-level key is a real
+    `QAction`, so the right-click menu renders its shortcut and the two cannot
+    describe different bindings.
+  - `↑` / `↓` / wheel = pan within a page that is taller than the viewport.
+    Fitted pages anchor to the edge you are reading towards (top going
+    forward, bottom going back) instead of landing mid-page.
   - `+` / `-` / `0` = zoom in / out / reset (paged mode; Ctrl+wheel zooms
     around the cursor, and left-drag pans while zoomed in).
 - **Scrubber**: a page slider in the chrome; runs right-to-left in RTL so
@@ -155,7 +177,9 @@ force-pair); overrides persist in the progress file.
 
 Kept consistent with paged — same mental model, no third zone anywhere.
 
-- Wheel / trackpad / drag = continuous scroll (primary input).
+- Wheel / trackpad / drag = continuous scroll (primary input). A left press
+  becomes a page jump only if it is released without moving; anything further
+  is a drag. The vertical scrollbar is shown as needed, as the position cue.
 - Left/right click zones page up/down (~90% of viewport, with overlap).
 - `Space` = jump ~90% of viewport height.
 - **Free-scroll by default**; per-book toggle to **snap** to page boundaries.
@@ -183,14 +207,19 @@ adjustment are deferred.
 
 | Option                              | Scope        | Notes                                         |
 |-------------------------------------|--------------|-----------------------------------------------|
-| Fit: width / height / whole / 1:1 / smart | per-book | smart = whole-page, but fit-width for tall pages |
-| Background color                    | global       | black / dark gray / white / custom; default dark gray |
+| Fit: width / height / whole / 1:1 / smart | per-book | smart = whole-page, but fit-width for tall pages; paged mode only — scroll always fits width |
+| Background color                    | global       | black / dark gray / white swatches in the context menu; default dark gray |
 | Double-page on/off                  | per-book     | with cover-alone offset (first page unpaired) |
 | Pair-offset nudge                   | per-book     | shift pairing to fix misaligned spreads       |
 | Spread override (force single/pair) | per-book, per-page | persisted in progress file              |
 | Zoom & pan                          | per-session  | resets on book open                           |
 | Auto-trim borders                   | per-book     | crop uniform whitespace from badly scanned pages |
-| Page gap                            | global       | spacing in spreads and in scroll              |
+| Page gap                            | global       | spacing in spreads and in scroll; config file only |
+
+Everything in this table except page gap has a control in the right-click
+menu's **View options** submenu (and, where a key exists, a keybinding). The
+global config file is written with its defaults on first run so the remaining
+settings are discoverable as a file rather than by reading the source.
 
 ### Persistence split
 
@@ -215,8 +244,11 @@ ur-reader <archive-path> [--page N] [--mode paged|scroll]
 - `<archive-path>` — required.
 - `--page` / `--mode` / `--direction` — optional overrides. When absent, the
   reader falls back through the resolution precedence above.
-- `--session-id` — optional correlation id the library can pass to match a
-  launch with its progress file.
+- `--session-id` — **accepted and ignored.** The progress schema has no
+  session field, so there is nothing on the reader side to correlate a launch
+  with. It stays in the grammar only so a launcher that always passes one is
+  not rejected. (ur-library's DESIGN.md still describes this as associating a
+  launch with progress writes; that claim needs the matching correction.)
 
 ### Catalog probe (Library → Reader)
 
@@ -253,7 +285,9 @@ untouched.
 - One file per book, in `QStandardPaths::AppDataLocation`
   (`~/.local/share/ur-reader/progress/<id>.json` on Linux). Glob-able by the
   library, individually deletable.
-- Written by the reader, debounced (e.g. on page change, settle ~1s).
+- Written by the reader, debounced (on page change, settle ~0.8s) **and only
+  when something other than the clock changed** — a rewrite wakes anything
+  watching the directory, so an idle reader must not generate them.
 - **Atomic writes**: write to a temp file, then `rename()` over the real one,
   so the library never reads a half-written file.
 - The reader is the **sole writer**; the library is **strictly read-only** —
@@ -312,13 +346,13 @@ archive moves, the path goes stale but progress is not lost.
 
 | Field | Type | Notes |
 |---|---|---|
-| `schema` | int | Schema version; reader migrates older files on load. |
+| `schema` | int | Schema version. Files claiming a *newer* schema are rejected rather than guessed at; there is no migration, because there is nothing yet to migrate from. |
 | `book.id` | string | Partial-hash identity key (see above). |
 | `book.path` | string | Last known absolute path; display/relaunch only. |
 | `book.page_count` | int | Total pages in the archive. |
 | `book.title` | string | Display title (derived from filename for now). |
 | `progress.page` | int | **Absolute** page index — not a spread index. The view layer re-pairs for double-page mode on its own. |
-| `progress.completed` | bool | Set true on reaching the last page. |
+| `progress.completed` | bool | Sticky: latched once the last page has been on screen — which in a double-page spread means the last page of the *unit*, not the page the position is recorded as. Never cleared by navigating back. |
 | `progress.open_count` | int | Plain incrementer; +1 per reader launch of this book. |
 | `progress.first_opened` | string | ISO-8601 UTC; set once. |
 | `progress.last_read` | string | ISO-8601 UTC; updated on each save. |
@@ -386,6 +420,49 @@ No library, no metadata browser. A complete, genuinely useful tool on its own.
 
 ---
 
+## Hostile and damaged archives
+
+An archive is untrusted input from an untrusted source, and almost every
+number in it is chosen by whoever built it. The reader therefore treats the
+archive as a *proposal* about sizes, never as an instruction:
+
+- **Every entry read is capped** (256 MB for a page, 4 MB for `ComicInfo.xml`).
+  Nothing else bounds how far a member expands, and both the GUI decode path
+  and the windowless `--probe` — which reads `ComicInfo.xml` — run that
+  decompression. A 4 MB file whose metadata inflates to gigabytes must not be
+  able to OOM a library scan.
+- **Declared sizes never drive allocations.** `archive_entry_size` is a header
+  field with nothing cross-checking it against the payload; it is used to
+  *reject* an entry, and the read buffer is reserved against a small fixed
+  ceiling instead. A member that reads short of its declared size is a failure,
+  not a short success — half a JPEG decodes to half a page in silence.
+- **Pages are identified by physical rank, never by name.** Archive members may
+  share a name; a name-keyed lookup makes one page serve another's bytes and
+  hides the other entirely, which is a content-substitution primitive as well
+  as a bug.
+- **Image dimensions are checked before decode** (80 MP), and the process
+  states its own `QImageReader` allocation limit rather than inheriting Qt's
+  default — that default is overridable by the environment the reader is
+  launched from, which is not a decision the reader gets to delegate.
+- **Metadata fields are bounded** (512 chars for `<Title>` / `<Series>`).
+  `--probe` prints them to stdout, where a library parses them into its
+  catalog and renders them: an unbounded field there is a memory cost in two
+  processes and a display corruption in one.
+- **Archiver droppings are not pages.** `__MACOSX/._page01.jpg` sidecars and
+  dotfiles are regular files with image extensions that sort before real
+  pages; unfiltered they double the reported page count and open the book on
+  an undecodable stub.
+- **A damaged archive opens on what survived.** Header enumeration that hits
+  corruption keeps the entries gathered so far and flags the book as
+  truncated, surfaced once through the flash overlay. An interrupted download
+  should cost the tail of a chapter, not the chapter.
+
+Decoded pages are budgeted twice over: the LRU cache bounds what has been
+delivered, and an in-flight reservation bounds what the worker pool is
+allowed to be decoding at once (half the cache budget). Without the second
+half, a prefetch fan-out across every core holds several times the configured
+budget in images the cache has never seen.
+
 ## ComicInfo.xml
 
 The archive layer detects a `ComicInfo.xml` member and stashes its raw bytes
@@ -423,12 +500,27 @@ subcommand, where it takes precedence over the filename heuristics.
 ## Status
 
 **v1 is implemented.** All seven modules are built and verified; each has a
-smoke test under `tests/` (`build/<module>_smoketest`), with the GUI tests
-running headless via `QT_QPA_PLATFORM=offscreen`. `build/ur-reader
-<archive.cbz>` opens a working reader window.
+smoke test under `tests/`, plus a hostile-archive suite
+(`security_smoketest`). All of them are registered with CTest, which supplies
+the offscreen platform and a scratch `HOME`/`XDG_*`:
 
-Build: `cmake -S . -B build && cmake --build build` (needs Qt6 + libarchive).
+```
+cmake -S . -B build && cmake --build build     # needs Qt6 + libarchive
+ctest --test-dir build --output-on-failure
+```
 
-v1 is complete; the design simplifications list is empty. Remaining items are
-either deliberately out-of-scope features (page rotation, color adjustment,
-network) or live in a separate library / catalog app.
+`build/ur-reader <archive.cbz>` opens a working reader window.
+
+Known simplifications that remain, all deliberate:
+
+- No way to open a book from inside the app (no file dialog, no drag-and-drop,
+  no recent files) and no "next volume" at end-of-book. The reader is launched
+  with a path; the library owns what comes next.
+- `ScrollView::currentPage()` and its layout pass are O(pages), as is
+  `PagedView::unitIndexForPage`. Correct at any size, but a 100,000-page book
+  will feel it.
+- Archive entry names are never sanitised. Nothing writes an entry to disk
+  anywhere in the tree, so this is currently inert — but it stops being inert
+  the day anything adds a disk cache keyed by entry name.
+- Page rotation, colour adjustment, and a configurable downscale filter stay
+  out of scope (see Scope), as does anything library- or network-shaped.

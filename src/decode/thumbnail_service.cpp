@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "archive/comic_archive.h"
+#include "decode/decode_limits.h"
 #include "model/book.h"
 
 namespace ur {
@@ -66,7 +67,11 @@ void ThumbnailService::enqueueDecode(int pageIndex)
                 const int h = std::max(1, full.height() * w / full.width());
                 reader.setScaledSize(QSize(w, h));
             }
-            image = reader.read();
+            // Scaled decode is best-effort: a codec that cannot do it still
+            // allocates the whole image, so the dimension ceiling applies here
+            // too — a thumbnail must never be the expensive path.
+            if (decodableSize(full, nullptr))
+                image = reader.read();
         }
 
         QMetaObject::invokeMethod(this, [this, pageIndex, image]() {

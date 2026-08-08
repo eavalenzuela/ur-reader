@@ -84,6 +84,13 @@ int main(int argc, char** argv)
     check("--probe has series key", obj.contains("series"));
     check("--probe has volume key", obj.contains("volume"));
 
+    // The '=' form: detectSubCommand() accepts it, so the argument parser has
+    // to as well. It used to be detected and then rejected as "missing <path>".
+    const Run probeEq = run(exe, {QStringLiteral("--probe=") + path});
+    check("--probe=<path> exit 0", probeEq.code == 0);
+    check("--probe=<path> emits the same JSON as --probe <path>",
+          !probeEq.out.isEmpty() && probeEq.out == probe.out);
+
     // --- --cover: writes a downscaled PNG within the size bound -------------
     const QString coverPath = tmp.filePath(QStringLiteral("cover.png"));
     const Run cover = run(exe, {QStringLiteral("--cover"), path,

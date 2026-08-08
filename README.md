@@ -23,7 +23,12 @@ drive (see [DESIGN.md](DESIGN.md)).
   zoomed in (per-session, never persisted)
 - **Threaded decode** — background image decoding with a memory-budgeted
   LRU cache and prefetch; failed pages render an explanatory placeholder
-  instead of a silent blank
+  instead of a silent blank. Decoded pages outside the reading window are
+  released, so memory tracks the budget rather than the number of pages read
+- **Hostile-archive handling** — every entry read is capped, declared sizes in
+  archive headers are never trusted as allocation sizes, image dimensions are
+  checked before decode, and a damaged archive opens on the pages that
+  survived instead of refusing the whole file
 - **Scrubber thumbnail preview** — hovering or dragging the page slider pops
   a small preview of the page under the cursor
 - **Resume support** — per-book progress (page, view settings, spread
@@ -57,6 +62,10 @@ ur-reader <archive> [--page N] [--mode paged|scroll]
 ur-reader --help | --version
 ```
 
+`--session-id` is accepted for launcher compatibility and then ignored: the
+progress file records no per-launch identity, so there is nothing for it to
+correlate with.
+
 When an option is omitted, the reader falls back through: CLI argument →
 saved progress → auto-detection → configured default.
 
@@ -73,23 +82,36 @@ ur-reader --cover <archive> --out cover.png [--max 512]  # downscaled cover
 | Input | Action |
 |---|---|
 | Click left / right half | Previous / next (mapped to reading order — flips for RTL) |
+| Drag | Pan while zoomed (paged); scroll continuously (scroll mode) |
 | `Space` / `PageDown` | Next |
 | `Backspace` / `PageUp` | Previous |
 | `←` `→` | Page by physical direction |
+| `↑` `↓` / wheel | Pan within a page (paged) / scroll (scroll mode) |
 | `Home` / `End` | First / last page |
 | `G` | Go to page… |
 | `M` / mode button | Toggle paged ↔ scroll |
 | `D` | Toggle double-page spreads |
 | `R` | Toggle reading direction (RTL ↔ LTR) |
-| `Z` | Cycle fit mode (smart → whole → width → height → 1:1) |
+| `Z` | Cycle fit mode (smart → whole → width → height → 1:1); paged only |
 | `O` | Cycle the current page's spread override (auto → pair → single) |
-| Ctrl+wheel, `+` `-` `0` | Zoom in / out / reset (paged; drag pans while zoomed) |
+| `T` | Toggle auto-trim of uniform page borders |
+| `S` | Toggle snap-to-page-boundary (scroll mode) |
+| Ctrl+wheel, `+` `-` `0` | Zoom in / out / reset (paged) |
 | `F` | Toggle fullscreen (`Esc` or right-click to exit) |
+| `F1` or `?` | Show the keyboard & mouse list |
 | Scrubber | Click or drag to jump to any page |
 
-Everything above is also reachable from the right-click context menu. In
-fullscreen the chrome auto-hides and reveals on mouse movement. Advancing
-past the last page shows an end-of-book notice.
+Press `F1` (or `?`) in-app for this list. The right-click context menu carries
+everything except zoom — including a **View options** submenu for auto-trim,
+snap, cover-alone, pair-offset and background colour — and shows each entry's
+key, so the menu and the keybindings cannot drift apart. In fullscreen the
+chrome auto-hides and reveals on mouse movement (and stays up while you are
+dragging the scrubber). Advancing past the last page shows an end-of-book
+notice.
+
+Global settings that have no in-app control — cache budget, prefetch window,
+default mode — live in `$XDG_CONFIG_HOME/ur-reader/config.json`, which is
+written with its defaults on first run.
 
 ## Project layout
 
@@ -107,16 +129,27 @@ src/
   view/      QGraphicsView reading widgets (paged + scroll)
   session/   book identity, progress file, global config
   app/       CLI, mode resolution, chrome, main window
-tests/       one smoke test per module, plus util/CLI logic checks
+tests/       one smoke test per module, plus util/CLI logic checks and a
+             hostile-archive regression suite
 ```
 
-Each module has a smoke test under `tests/`; the GUI tests run headless via
-Qt's offscreen platform:
+Each module has a smoke test under `tests/`, plus a `security_smoketest` that
+generates hostile archives (lying headers, duplicate entry names, truncated
+files, oversized metadata) into a temp directory and checks the reader refuses
+them cleanly. They are registered with CTest, which supplies the offscreen
+platform and a scratch `HOME`/`XDG_*` so a test run never touches your real
+progress files:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+Individual tests can still be run by hand:
 
 ```sh
 ./build/archive_smoketest test_data/sample.cbz
-./build/view_smoketest    test_data/sample.cbz
-# ... and so on for model / cache / decode / session / app
+QT_QPA_PLATFORM=offscreen ./build/view_smoketest test_data/sample.cbz
+# ... and so on for model / cache / decode / session / app / security
 ```
 
 ## Design
