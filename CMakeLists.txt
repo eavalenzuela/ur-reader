@@ -207,13 +207,47 @@ if(UR_READER_BUILD_TESTS)
     )
     set(_ur_sample "${CMAKE_CURRENT_SOURCE_DIR}/test_data/sample.cbz")
 
-    foreach(_t util archive model decode session view app)
-        add_test(NAME ${_t} COMMAND ${_t}_smoketest "${_ur_sample}")
+    # Format-sensitive tests run against EVERY archive fixture, not just the
+    # cbz. sample.cb7 and sample.cbt had been sitting in test_data/ unexercised
+    # since they were added, because only the cbz path was ever passed in.
+    #
+    # test_data/local/ is gitignored and normally empty: it is where formats we
+    # cannot synthesise go. RAR needs a nonfree compressor, so there is no
+    # checked-in sample.cbr; drop a real one into local/ and it is picked up
+    # automatically. A checkout without it simply runs fewer tests.
+    file(GLOB _ur_samples
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/sample*.cbz"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/sample*.cb7"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/sample*.cbt"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/sample*.cbr"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/local/*.cbz"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/local/*.cb7"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/local/*.cbt"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/local/*.cbr"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/local/*.zip"
+         "${CMAKE_CURRENT_SOURCE_DIR}/test_data/local/*.rar")
+
+    set(_ur_tests "")
+    foreach(_s IN LISTS _ur_samples)
+        get_filename_component(_sn "${_s}" NAME)
+        string(MAKE_C_IDENTIFIER "${_sn}" _sid)
+        foreach(_t archive model decode probe)
+            add_test(NAME ${_t}.${_sid} COMMAND ${_t}_smoketest "${_s}")
+            list(APPEND _ur_tests ${_t}.${_sid})
+        endforeach()
     endforeach()
+
+    # Not format-dependent: these parse CLI, config and widgets, and only need
+    # one archive to exist. Keep them on the canonical cbz.
+    foreach(_t util session view app)
+        add_test(NAME ${_t} COMMAND ${_t}_smoketest "${_ur_sample}")
+        list(APPEND _ur_tests ${_t})
+    endforeach()
+
+    # Self-contained: build their own fixtures, take no path.
     add_test(NAME cache COMMAND cache_smoketest)
     add_test(NAME security COMMAND security_smoketest)
-    add_test(NAME probe COMMAND probe_smoketest "${_ur_sample}")
+    list(APPEND _ur_tests cache security)
 
-    set_tests_properties(util archive model decode session view app cache security probe
-                         PROPERTIES ENVIRONMENT "${_ur_test_env}")
+    set_tests_properties(${_ur_tests} PROPERTIES ENVIRONMENT "${_ur_test_env}")
 endif()
