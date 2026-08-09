@@ -104,6 +104,18 @@ add_library(ur-comic-core INTERFACE)
 add_library(ur::comic-core ALIAS ur-comic-core)
 target_link_libraries(ur-comic-core INTERFACE ur-util ur-archive ur-model ur-decode)
 
+# --- probe: the non-interactive --probe / --cover contract -------------------
+# Built whether or not the desktop app is, because it is not app shell -- it is
+# the implementation of the CLI contract in ../ur-core/CLI_CONTRACT.md, and the
+# unbound server spawns a helper built from exactly these objects. One
+# implementation means the desktop reader and the server can never drift on the
+# contract they both have to honour.
+#
+# Qt6::Gui (not Widgets) only, for QImageReader/QImage in --cover.
+add_library(ur-comic-probe STATIC src/app/probe.cpp)
+add_library(ur::comic-probe ALIAS ur-comic-probe)
+target_link_libraries(ur-comic-probe PUBLIC ur-comic-core Qt6::Gui)
+
 # =============================================================================
 # The desktop app. Everything below needs Qt6::Widgets.
 # =============================================================================
@@ -133,10 +145,9 @@ if(UR_READER_BUILD_APP)
         src/app/chrome_controller.cpp
         src/app/hover_scrubber.cpp
         src/app/scrubber_preview.cpp
-        src/app/probe.cpp
         src/app/main_window.cpp
     )
-    target_link_libraries(ur-app PUBLIC ur-view ur-session)
+    target_link_libraries(ur-app PUBLIC ur-view ur-session ur-comic-probe)
 
     # --- the reader executable ----------------------------------------------
     add_executable(ur-reader src/app/main.cpp)
